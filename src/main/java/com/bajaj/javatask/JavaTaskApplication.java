@@ -6,10 +6,10 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.http.*;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.web.client.HttpClientErrorException;
 import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 
 @SpringBootApplication
 public class JavaTaskApplication {
@@ -25,7 +25,7 @@ public class JavaTaskApplication {
 
 	@Bean
 	public CommandLineRunner commandLineRunner(RestTemplate restTemplate) {
-		return args -> {
+		return args -> {    
 			// Step 1: Generate webhook
 			HttpHeaders headers1 = new HttpHeaders();
 			headers1.setContentType(MediaType.APPLICATION_JSON);
@@ -38,16 +38,28 @@ public class JavaTaskApplication {
 
 			HttpEntity<Map<String, String>> entity1 = new HttpEntity<>(requestBody, headers1);
 
-			ResponseEntity<Map> response1 = restTemplate.postForEntity(
-				"https://bfhldevapigw.healthrx.co.in/hiring/generateWebhook/JAVA",
-				entity1,
-				Map.class
-			);
+			ResponseEntity<String> response1;
+			try {
+				response1 = restTemplate.exchange(
+					"https://bfhldevapigw.healthrx.co.in/hiring/generateWebhook/JAVA",
+					HttpMethod.POST,
+					entity1,
+					String.class
+				);
+			} catch (HttpClientErrorException e) {
+				response1 = ResponseEntity.status(e.getStatusCode()).body(e.getResponseBodyAsString());
+			} catch (Exception e) {
+				response1 = ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Unexpected error: " + e.getMessage());
+			}
 
 			if (response1.getStatusCode() == HttpStatus.OK) {
-				Map<String, String> responseBody = response1.getBody();
+				ObjectMapper objectMapper = new ObjectMapper();
+				Map<String, String> responseBody = objectMapper.readValue(response1.getBody(), new TypeReference<Map<String, String>>() {});
+				System.out.println("Full Response Body: " + responseBody);
 				String webhookUrl = responseBody.get("webhook");
 				String accessToken = responseBody.get("accessToken");
+				System.out.println("Webhook URL: " + webhookUrl);
+				System.out.println("Access Token: " + accessToken);
 
 				if (webhookUrl != null && accessToken != null) {
 					// Step 2: Prepare the final SQL query (for Question 1, odd regNo)
@@ -66,17 +78,27 @@ public class JavaTaskApplication {
 					// Step 3: Submit the solution to the webhook
 					HttpHeaders headers2 = new HttpHeaders();
 					headers2.setContentType(MediaType.APPLICATION_JSON);
-					headers2.setBearerAuth(accessToken);  // Assuming Bearer token
+					headers2.set("Authorization", accessToken);
 
 					Map<String, String> submitBody = Map.of("finalQuery", finalQuery);
 
 					HttpEntity<Map<String, String>> entity2 = new HttpEntity<>(submitBody, headers2);
 
-					ResponseEntity<String> response2 = restTemplate.postForEntity(
-						webhookUrl,
-						entity2,
-						String.class
-					);
+					ResponseEntity<String> response2;
+					try {
+						response2 = restTemplate.exchange(
+							webhookUrl,
+							HttpMethod.POST,
+							entity2,
+							String.class
+						);
+					} catch (HttpClientErrorException e) {
+						System.err.println("Submission error details: " + e.getResponseBodyAsString());
+						response2 = ResponseEntity.status(e.getStatusCode()).body(e.getResponseBodyAsString());
+					} catch (Exception e) {
+						System.err.println("Unexpected submission error: " + e.getMessage());
+						response2 = ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Unexpected error: " + e.getMessage());
+					}
 
 					System.out.println("Submission response: " + response2.getStatusCode() + " - " + response2.getBody());
 				} else {
